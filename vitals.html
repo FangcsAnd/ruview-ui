@@ -1,0 +1,1049 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RuView 实时传感数据</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --card: #161b22;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --accent: #58a6ff;
+    --green: #3fb950;
+    --red: #f85149;
+    --yellow: #d29922;
+    --purple: #bc8cff;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    padding: 24px;
+  }
+  .wrap { max-width: 900px; margin: 0 auto; }
+
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 24px;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  h1 { font-size: 22px; font-weight: 600; }
+  .subtitle { color: var(--muted); font-size: 13px; margin-top: 4px; }
+
+  .status-badge {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    padding: 6px 14px;
+    border-radius: 20px;
+    border: 1px solid var(--border);
+    background: var(--card);
+  }
+  .dot {
+    width: 10px; height: 10px;
+    border-radius: 50%;
+    background: var(--muted);
+  }
+  .dot.connected { background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .dot.connecting { background: var(--yellow); animation: pulse 1.2s infinite; }
+  .dot.offline { background: var(--red); }
+  @keyframes pulse { 50% { opacity: 0.4; } }
+
+  /* 设置面板 */
+  .settings-btn {
+    background: none;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .settings-btn:hover { border-color: var(--accent); color: var(--text); }
+  .settings-overlay {
+    display: none;
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(0,0,0,0.7);
+    z-index: 200;
+    padding: 24px;
+  }
+  .settings-overlay.show { display: block; }
+  .settings-panel {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px;
+    max-width: 480px;
+    margin: 60px auto 0;
+  }
+  .settings-panel header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 14px;
+  }
+  .settings-panel h2 { font-size: 16px; }
+  .settings-panel label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .settings-panel input {
+    width: 100%;
+    background: #0d1117;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    color: var(--text);
+    font-size: 14px;
+    box-sizing: border-box;
+    margin-bottom: 12px;
+  }
+  .settings-panel input:focus { outline: none; border-color: var(--accent); }
+  .settings-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
+  .settings-save {
+    background: var(--accent);
+    color: #0d1117;
+    border: none;
+    border-radius: 8px;
+    padding: 8px 16px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .settings-hint { font-size: 12px; color: var(--muted); margin-top: -6px; margin-bottom: 12px; }
+
+  /* 生命体征大卡片 */
+  .vitals-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 16px;
+    margin-bottom: 16px;
+  }
+  .vital-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 22px;
+    text-align: center;
+  }
+  .vital-card .label { font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+  .vital-card .value {
+    font-size: 44px;
+    font-weight: 700;
+    line-height: 1;
+  }
+  .vital-card .unit { font-size: 15px; color: var(--muted); margin-left: 4px; }
+  .vital-card .range { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .vital-card .confidence { font-size: 12px; margin-top: 6px; color: var(--muted); }
+
+  .value.ok { color: var(--green); }
+  .value.warn { color: var(--yellow); }
+  .value.bad { color: var(--red); }
+
+  /* 状态卡片 */
+  .state-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  .state-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+    text-align: center;
+  }
+  .state-card .label { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+  .state-card .value { font-size: 20px; font-weight: 600; }
+
+  /* 信号特征网格 */
+  .features-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 12px;
+  }
+  .feature-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px;
+  }
+  .feature-card .label { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+  .feature-card .value { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  /* RSSI 信号条 */
+  .rssi-bar {
+    height: 6px;
+    background: #21262d;
+    border-radius: 3px;
+    margin-top: 8px;
+    overflow: hidden;
+  }
+  .rssi-fill {
+    height: 100%;
+    border-radius: 3px;
+    background: var(--green);
+    transition: width 0.3s;
+  }
+
+  footer {
+    margin-top: 20px;
+    text-align: center;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .mono { font-variant-numeric: tabular-nums; }
+
+  /* 预警信号 */
+  .alert-banner {
+    display: none;
+    background: rgba(248, 81, 73, 0.15);
+    border: 2px solid var(--red);
+    border-radius: 12px;
+    padding: 14px 18px;
+    margin-bottom: 16px;
+    font-weight: 600;
+    font-size: 15px;
+    color: var(--red);
+    text-align: center;
+    animation: alertPulse 0.8s infinite;
+  }
+  .alert-banner.show { display: block; }
+  @keyframes alertPulse {
+    0%, 100% { background: rgba(248, 81, 73, 0.15); }
+    50% { background: rgba(248, 81, 73, 0.4); }
+  }
+  .state-card.card-alert { animation: alertPulse 0.8s infinite; border-color: var(--red); }
+
+  /* 历史回顾 */
+  .history-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 16px;
+    gap: 12px;
+  }
+  .history-btn {
+    background: var(--card);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 10px 18px;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .history-btn:hover { border-color: var(--accent); }
+  .history-hint { font-size: 12px; color: var(--muted); }
+  .history-overlay {
+    display: none;
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(0,0,0,0.85);
+    z-index: 100;
+    padding: 24px;
+    overflow-y: auto;
+  }
+  .history-overlay.show { display: block; }
+  .history-panel {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px;
+    max-width: 900px;
+    margin: 0 auto;
+  }
+  .history-panel header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 16px;
+  }
+  .history-panel h2 { font-size: 18px; }
+  .history-header-actions { display: flex; gap: 8px; }
+  .history-clear {
+    background: none;
+    border: 1px solid var(--red);
+    color: var(--red);
+    border-radius: 6px;
+    padding: 6px 12px;
+    cursor: pointer;
+    font-size: 13px;
+  }
+  .history-clear:hover { background: rgba(248, 81, 73, 0.1); }
+  .history-export {
+    background: none;
+    border: 1px solid var(--accent);
+    color: var(--accent);
+    border-radius: 6px;
+    padding: 6px 12px;
+    cursor: pointer;
+    font-size: 13px;
+  }
+  .history-export:hover { background: rgba(88, 166, 255, 0.1); }
+  .history-close {
+    background: none;
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 6px;
+    padding: 6px 12px;
+    cursor: pointer;
+    font-size: 13px;
+  }
+  .history-summary {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: 10px;
+    margin-bottom: 18px;
+  }
+  .hist-stat {
+    background: #0d1117;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px;
+    text-align: center;
+  }
+  .hist-stat .label { font-size: 11px; color: var(--muted); }
+  .hist-stat .value { font-size: 18px; font-weight: 600; }
+  .chart-wrap { position: relative; width: 100%; }
+  .chart-wrap canvas { width: 100%; display: block; background: #0d1117; border-radius: 8px; }
+  .chart-block { margin-bottom: 14px; }
+  .chart-title { font-size: 13px; color: var(--muted); margin-bottom: 6px; font-weight: 600; }
+  .event-log {
+    margin-top: 16px;
+    font-size: 13px;
+    max-height: 180px;
+    overflow-y: auto;
+  }
+  .event-log .event-row {
+    display: flex;
+    gap: 10px;
+    padding: 4px 0;
+    border-bottom: 1px solid rgba(255,255,255,0.05);
+  }
+  .event-time { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .event-msg { color: var(--red); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>RuView 实时传感数据</h1>
+      <div class="subtitle">ESP32 CSI · 生命体征 · 存在检测 · 信号特征</div>
+    </div>
+    <div class="status-badge">
+      <span class="dot" id="connDot"></span>
+      <span id="connText">连接中...</span>
+    </div>
+    <button id="settingsBtn" class="settings-btn" title="服务器设置">⚙</button>
+  </header>
+
+  <!-- 预警横幅 -->
+  <div id="alertBanner" class="alert-banner"></div>
+
+  <!-- 生命体征 -->
+  <div class="vitals-row">
+    <div class="vital-card">
+      <div class="label">呼吸率</div>
+      <div><span class="value" id="breathingNum">--</span><span class="unit">BPM</span></div>
+      <div class="range">正常范围 12–20 BPM</div>
+      <div class="confidence" id="breathingConf">置信度 --</div>
+    </div>
+    <div class="vital-card">
+      <div class="label">心率</div>
+      <div><span class="value" id="heartNum">--</span><span class="unit">BPM</span></div>
+      <div class="range">正常范围 60–100 BPM</div>
+      <div class="confidence" id="heartConf">置信度 --</div>
+    </div>
+  </div>
+
+  <!-- 存在 / 运动 -->
+  <div class="state-row">
+    <div class="state-card">
+      <div class="label">存在状态</div>
+      <div class="value" id="presenceVal">--</div>
+    </div>
+    <div class="state-card">
+      <div class="label">运动级别</div>
+      <div class="value" id="motionVal">--</div>
+    </div>
+    <div class="state-card">
+      <div class="label">人数</div>
+      <div class="value" id="personsVal">--</div>
+    </div>
+    <div class="state-card">
+      <div class="label">置信度</div>
+      <div class="value" id="confidenceVal">--</div>
+    </div>
+    <div class="state-card">
+      <div class="label">信号质量</div>
+      <div class="value" id="qualityVal">--</div>
+    </div>
+    <div class="state-card" id="fallCard">
+      <div class="label">跌倒检测</div>
+      <div class="value" id="fallVal" style="color:var(--muted)">正常</div>
+    </div>
+    <div class="state-card" id="apneaCard">
+      <div class="label">呼吸暂停</div>
+      <div class="value" id="apneaVal" style="color:var(--muted)">正常</div>
+    </div>
+  </div>
+
+  <!-- 信号特征 -->
+  <div class="features-grid">
+    <div class="feature-card">
+      <div class="label">RSSI</div>
+      <div class="value" id="rssiVal">-- dBm</div>
+      <div class="rssi-bar"><div class="rssi-fill" id="rssiFill" style="width:0%"></div></div>
+    </div>
+    <div class="feature-card">
+      <div class="label">方差</div>
+      <div class="value" id="varianceVal">--</div>
+    </div>
+    <div class="feature-card">
+      <div class="label">频谱功率</div>
+      <div class="value" id="spectralVal">--</div>
+    </div>
+    <div class="feature-card">
+      <div class="label">主频率</div>
+      <div class="value" id="freqVal">--</div>
+    </div>
+    <div class="feature-card">
+      <div class="label">运动频段功率</div>
+      <div class="value" id="motionBandVal">--</div>
+    </div>
+    <div class="feature-card">
+      <div class="label">呼吸频段功率</div>
+      <div class="value" id="breathBandVal">--</div>
+    </div>
+  </div>
+
+  <footer>
+    <span class="mono">数据源: <span id="sourceVal">--</span></span>
+    &nbsp;·&nbsp;
+    <span class="mono">tick: <span id="tickVal">--</span></span>
+    &nbsp;·&nbsp;
+    <span id="timeVal"></span>
+  </footer>
+
+  <!-- 历史回顾入口 -->
+  <div class="history-bar">
+    <button id="historyBtn" class="history-btn">📊 查看整晚历史记录</button>
+    <span class="history-hint" id="historyHint">自动记录最近 12 小时数据（每 10 秒一个点）</span>
+  </div>
+</div>
+
+<!-- 历史回顾覆盖面板 -->
+<div id="historyOverlay" class="history-overlay">
+  <div class="history-panel">
+    <header>
+      <h2>整晚监测回顾</h2>
+      <div class="history-header-actions">
+        <button id="historyExport" class="history-export">导出数据</button>
+        <button id="historyClear" class="history-clear">清除数据</button>
+        <button id="historyClose" class="history-close">关闭</button>
+      </div>
+    </header>
+
+    <div class="history-summary">
+      <div class="hist-stat"><div class="label">监测时长</div><div class="value" id="histDuration">--</div></div>
+      <div class="hist-stat"><div class="label">平均心率</div><div class="value" id="histAvgHr">--</div></div>
+      <div class="hist-stat"><div class="label">平均呼吸率</div><div class="value" id="histAvgBr">--</div></div>
+      <div class="hist-stat"><div class="label">高峰人数</div><div class="value" id="histMaxPersons">--</div></div>
+      <div class="hist-stat"><div class="label">呼吸暂停</div><div class="value" id="histApnea">0</div></div>
+    </div>
+
+    <div class="chart-block">
+      <div class="chart-title">心率 (BPM)</div>
+      <div class="chart-wrap"><canvas id="hrChart" width="860" height="120"></canvas></div>
+    </div>
+    <div class="chart-block">
+      <div class="chart-title">呼吸率 (BPM)</div>
+      <div class="chart-wrap"><canvas id="brChart" width="860" height="120"></canvas></div>
+    </div>
+    <div class="chart-block">
+      <div class="chart-title">人数</div>
+      <div class="chart-wrap"><canvas id="personsChart" width="860" height="100"></canvas></div>
+    </div>
+    <div class="chart-block">
+      <div class="chart-title">事件（呼吸暂停）</div>
+      <div class="chart-wrap"><canvas id="eventsChart" width="860" height="60"></canvas></div>
+    </div>
+
+    <div class="event-log" id="eventLog"></div>
+  </div>
+</div>
+
+<!-- 设置面板 -->
+<div id="settingsOverlay" class="settings-overlay">
+  <div class="settings-panel">
+    <header>
+      <h2>服务器设置</h2>
+      <button id="settingsClose" class="history-close">关闭</button>
+    </header>
+    <p class="settings-hint">设置数据服务器的公网地址（如 https://你的穿透域名）。默认使用当前页面地址。存好后刷新页面生效。</p>
+    <label>数据服务器地址</label>
+    <input type="text" id="serverInput" placeholder="如 https://ruview.xx.trycloudflare.com 或留空">
+    <div class="settings-actions">
+      <button id="settingsSave" class="settings-save">保存</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+
+  const motionMap = {
+    absent: '无人',
+    present_moving: '有人移动',
+    present_still: '有人静止',
+    active: '活动',
+  };
+
+  function setConnState(state) {
+    const dot = $('connDot');
+    const text = $('connText');
+    dot.className = 'dot ' + state;
+    if (state === 'connected') text.textContent = '已连接';
+    else if (state === 'connecting') text.textContent = '连接中...';
+    else text.textContent = '离线';
+  }
+
+  // ---- 预警信号 ----
+  let _lastAlertKey = '';
+
+  function triggerAlert(msg, key, cardEl) {
+    const banner = $('alertBanner');
+    if (banner) {
+      banner.textContent = '⚠ ' + msg;
+      banner.classList.add('show');
+    }
+    if (cardEl) cardEl.classList.add('card-alert');
+    if (key !== _lastAlertKey) {
+      _lastAlertKey = key;
+      sendNotification(msg);
+    }
+  }
+
+  function clearAlert() {
+    const banner = $('alertBanner');
+    if (banner) banner.classList.remove('show');
+    ['fallCard', 'apneaCard'].forEach(id => {
+      const el = $(id);
+      if (el) el.classList.remove('card-alert');
+    });
+    _lastAlertKey = '';
+  }
+
+  function sendNotification(msg) {
+    try {
+      if (!('Notification' in window)) return;
+      if (Notification.permission === 'granted') {
+        new Notification('RuView 预警', { body: msg });
+      } else if (Notification.permission !== 'denied') {
+        Notification.requestPermission();
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  function classifyColor(val, low, high) {
+    if (val == null) return 'bad';
+    if (val >= low && val <= high) return 'ok';
+    return 'warn';
+  }
+
+  function updateVitals(v) {
+    if (!v) return;
+    if (v.breathing_rate_bpm != null) {
+      const br = v.breathing_rate_bpm;
+      const el = $('breathingNum');
+      el.textContent = br.toFixed(1);
+      el.className = 'value ' + classifyColor(br, 12, 20);
+    }
+    if (v.heart_rate_bpm != null) {
+      const hr = v.heart_rate_bpm;
+      const el = $('heartNum');
+      el.textContent = hr.toFixed(1);
+      el.className = 'value ' + classifyColor(hr, 60, 100);
+    }
+    if (v.breathing_confidence != null) {
+      $('breathingConf').textContent = '置信度 ' + (v.breathing_confidence * 100).toFixed(0) + '%';
+    }
+    if (v.heartbeat_confidence != null) {
+      $('heartConf').textContent = '置信度 ' + (v.heartbeat_confidence * 100).toFixed(0) + '%';
+    }
+    if (v.signal_quality != null) {
+      $('qualityVal').textContent = (v.signal_quality * 100).toFixed(0) + '%';
+    }
+  }
+
+  function updateSensing(d) {
+    const f = d.features || {};
+    const c = d.classification || {};
+
+    if (c.presence != null) {
+      const el = $('presenceVal');
+      el.textContent = c.presence ? '有人' : '无人';
+      el.style.color = c.presence ? 'var(--green)' : 'var(--muted)';
+    }
+    if (c.motion_level != null) {
+      $('motionVal').textContent = motionMap[c.motion_level] || c.motion_level;
+    }
+    if (c.confidence != null) {
+      $('confidenceVal').textContent = (c.confidence * 100).toFixed(0) + '%';
+    }
+
+    // 人数
+    const persons = d.persons || [];
+    const personCount = persons.length > 0 ? persons.length : (d.estimated_persons || 0);
+    $('personsVal').textContent = personCount + ' 人';
+
+    // 跌倒检测
+    const fallVal = $('fallVal');
+    const fallCard = $('fallCard');
+    if (c.fall_detected) {
+      fallVal.textContent = '⚠ 跌倒！';
+      fallVal.style.color = 'var(--red)';
+      fallCard.style.borderColor = 'var(--red)';
+      fallCard.classList.add('card-alert');
+    } else {
+      fallVal.textContent = '正常';
+      fallVal.style.color = 'var(--muted)';
+      fallCard.style.borderColor = 'var(--border)';
+      fallCard.classList.remove('card-alert');
+    }
+
+    // 生命体征（直接在 WebSocket 消息里）
+    if (d.vital_signs) {
+      updateVitals(d.vital_signs);
+    }
+
+    // 呼吸暂停判断：呼吸率异常低（< 6 BPM）
+    const apneaVal = $('apneaVal');
+    const apneaCard = $('apneaCard');
+    const br = d.vital_signs ? d.vital_signs.breathing_rate_bpm : null;
+    if (br != null && br > 0 && br < 6) {
+      apneaVal.textContent = '⚠ 异常';
+      apneaVal.style.color = 'var(--red)';
+      apneaCard.style.borderColor = 'var(--red)';
+      apneaCard.classList.add('card-alert');
+    } else {
+      apneaVal.textContent = '正常';
+      apneaVal.style.color = 'var(--muted)';
+      apneaCard.style.borderColor = 'var(--border)';
+      apneaCard.classList.remove('card-alert');
+    }
+
+    // 综合预警判断
+    const hr = d.vital_signs ? d.vital_signs.heart_rate_bpm : null;
+    const alerts = [];
+    if (c.fall_detected) alerts.push('检测到跌倒！');
+    if (br != null && br > 0 && br < 6) alerts.push('呼吸暂停！');
+    if (hr != null && hr > 0 && (hr < 40 || hr > 120)) alerts.push('心率异常（' + hr.toFixed(0) + ' BPM）');
+    if (br != null && br > 0 && (br < 8 || br > 24)) alerts.push('呼吸异常（' + br.toFixed(1) + ' BPM）');
+    if (alerts.length > 0) {
+      triggerAlert(alerts.join(' · '), alerts.join(','));
+    } else {
+      clearAlert();
+    }
+
+    if (f.mean_rssi != null) {
+      $('rssiVal').textContent = f.mean_rssi.toFixed(1) + ' dBm';
+      // RSSI -30 (强) ~ -90 (弱) 映射到 0-100%
+      const pct = Math.max(0, Math.min(100, (f.mean_rssi + 90) / 60 * 100));
+      $('rssiFill').style.width = pct + '%';
+    }
+    if (f.variance != null) $('varianceVal').textContent = f.variance.toFixed(2);
+    if (f.spectral_power != null) $('spectralVal').textContent = f.spectral_power.toFixed(2);
+    if (f.dominant_freq_hz != null) $('freqVal').textContent = f.dominant_freq_hz.toFixed(3) + ' Hz';
+    if (f.motion_band_power != null) $('motionBandVal').textContent = f.motion_band_power.toFixed(3);
+    if (f.breathing_band_power != null) $('breathBandVal').textContent = f.breathing_band_power.toFixed(3);
+
+    if (d.source) $('sourceVal').textContent = d.source;
+    if (d.tick != null) $('tickVal').textContent = d.tick;
+    $('timeVal').textContent = new Date().toLocaleTimeString('zh-CN');
+
+    // 记录历史数据点
+    recordHistory(d);
+  }
+
+  // ---- 服务器地址配置 ----
+  // 优先级：URL 参数 ?server=xxx > localStorage 配置 > 同源(localhost)
+  function getServerBase() {
+    try {
+      const p = new URLSearchParams(location.search);
+      const fromParam = p.get('server') || p.get('ws');
+      if (fromParam) return fromParam.replace(/\/+$/, '');
+      const saved = localStorage.getItem('ruview-server');
+      if (saved) return saved.replace(/\/+$/, '');
+    } catch (e) { /* ignore */ }
+    return '';
+  }
+  function getApiBase() {
+    const s = getServerBase();
+    if (!s) return '';
+    return s.replace(/^wss?:\/\//, '').replace(/^https?:\/\//, '').replace(/\/$/, '');
+  }
+  function buildWsUrl() {
+    const s = getServerBase();
+    if (s) {
+      const proto = (s.startsWith('https:') || s.startsWith('wss:')) ? 'wss:' : 'ws:';
+      return proto + '//' + s.replace(/^https?:\/\//, '').replace(/^wss?:\/\//, '') + '/ws/sensing';
+    }
+    const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${wsProto}//${location.host}/ws/sensing`;
+  }
+  function buildApiUrl(path) {
+    const s = getServerBase();
+    if (s) {
+      const proto = (s.startsWith('https:') || s.startsWith('wss:')) ? 'https:' : 'http:';
+      return proto + '//' + s.replace(/^https?:\/\//, '').replace(/^wss?:\/\//, '') + path;
+    }
+    return path;
+  }
+
+  async function fetchVitals() {
+    try {
+      const resp = await fetch(buildApiUrl('/api/v1/vital-signs'));
+      if (!resp.ok) return;
+      const json = await resp.json();
+      updateVitals(json.vital_signs || {});
+      if (json.source) $('sourceVal').textContent = json.source;
+    } catch { /* ignore */ }
+  }
+
+  function connectWS() {
+    const wsUrl = buildWsUrl();
+    let ws;
+
+    const connect = () => {
+      setConnState('connecting');
+      ws = new WebSocket(wsUrl);
+      ws.onopen = () => {
+        setConnState('connected');
+        fetchVitals();
+      };
+      ws.onmessage = (evt) => {
+        try {
+          const data = JSON.parse(evt.data);
+          if (data.type === 'sensing_update') updateSensing(data);
+        } catch { /* ignore */ }
+      };
+      ws.onclose = () => {
+        setConnState('offline');
+        setTimeout(connect, 2000);
+      };
+      ws.onerror = () => { /* onclose follows */ };
+    };
+
+    connect();
+  }
+
+  setConnState('connecting');
+  fetchVitals();
+  setInterval(fetchVitals, 3000);
+  connectWS();
+
+  // ---- 历史记录（每秒 1 个点，最近 12 小时，批量持久化）----
+  const RECORD_INTERVAL = 1000;       // 每秒 1 点
+  const PERSIST_INTERVAL = 5000;      // 每 5 秒批量写一次 localStorage
+  const HISTORY_RETAIN_MS = 12 * 3600 * 1000;
+  const HISTORY_KEY = 'ruview-history';
+  let lastRecordTime = 0;
+  let historyBuffer = [];
+
+  const MOTION_CODE = { absent: 0, present_still: 1, present_moving: 2, active: 3 };
+
+  function recordHistory(d) {
+    const now = Date.now();
+    if (now - lastRecordTime < RECORD_INTERVAL) return;
+    lastRecordTime = now;
+    const vs = d.vital_signs || {};
+    const c = d.classification || {};
+    const persons = (d.persons || []).length || d.estimated_persons || 0;
+    const br = vs.breathing_rate_bpm;
+    historyBuffer.push({
+      t: now,
+      h: vs.heart_rate_bpm || null,
+      b: br || null,
+      n: persons,
+      m: MOTION_CODE[c.motion_level] != null ? MOTION_CODE[c.motion_level] : 0,
+      f: c.fall_detected ? 1 : 0,
+      a: (br != null && br > 0 && br < 6) ? 1 : 0,
+    });
+  }
+
+  // 批量持久化（避免每 1 秒序列化整个大数组）
+  setInterval(() => {
+    if (historyBuffer.length === 0) return;
+    let history;
+    try { history = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]'); } catch { history = []; }
+    history = history.concat(historyBuffer);
+    historyBuffer = [];
+    const cutoff = Date.now() - HISTORY_RETAIN_MS;
+    while (history.length > 0 && history[0].t < cutoff) history.shift();
+    try { localStorage.setItem(HISTORY_KEY, JSON.stringify(history)); } catch (e) { /* ignore */ }
+  }, PERSIST_INTERVAL);
+
+  // ---- 历史回顾 ----
+  function getHistory() {
+    try { return JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]'); } catch { return []; }
+  }
+
+  function fmtTime(t) {
+    const d = new Date(t);
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    return hh + ':' + mm;
+  }
+
+  function drawSingleChart(canvasId, history, type) {
+    const canvas = $(canvasId);
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#0d1117';
+    ctx.fillRect(0, 0, W, H);
+
+    if (history.length < 2) {
+      ctx.fillStyle = '#8b949e';
+      ctx.font = '12px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('暂无数据', W / 2, H / 2);
+      return;
+    }
+
+    // 图表配置
+    let yMin, yMax, yStep, color, dataKey;
+    if (type === 'hr')        { yMin = 35;  yMax = 125; yStep = 20; color = '#58a6ff'; dataKey = 'h'; }
+    else if (type === 'br')   { yMin = 0;   yMax = 40;  yStep = 10; color = '#3fb950'; dataKey = 'b'; }
+    else if (type === 'persons') { yMin = 0; yMax = 5; yStep = 1; color = '#8b949e'; dataKey = 'n'; }
+    else if (type === 'events') { yMin = 0; yMax = 1; yStep = 1; color = '#f85149'; dataKey = null; }
+    else return;
+
+    const t0 = history[0].t, t1 = history[history.length - 1].t;
+    const dur = Math.max(t1 - t0, 1000);
+    const pad = { l: 40, r: 8, t: 10, b: 20 };
+    const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+    const X = (t) => pad.l + ((t - t0) / dur) * pw;
+    const Y = (v) => pad.t + ph - ((v - yMin) / (yMax - yMin)) * ph;
+
+    // 网格 + Y 轴刻度
+    ctx.strokeStyle = '#21262d';
+    ctx.fillStyle = '#8b949e';
+    ctx.font = '10px sans-serif';
+    ctx.textAlign = 'right';
+    for (let v = yMin; v <= yMax; v += yStep) {
+      const y = Y(v);
+      ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(W - pad.r, y); ctx.stroke();
+      ctx.fillText(String(v), pad.l - 6, y + 3);
+    }
+
+    // 时间刻度
+    ctx.textAlign = 'center';
+    for (let i = 0; i <= 6; i++) {
+      const t = t0 + (dur * i / 6);
+      ctx.fillText(fmtTime(t), X(t), H - 7);
+    }
+
+    // 事件图表（只展示呼吸暂停）
+    if (type === 'events') {
+      history.forEach(p => {
+        if (p.a) {
+          ctx.fillStyle = '#d29922';
+          ctx.beginPath(); ctx.arc(X(p.t), pad.t + 14, 5, 0, Math.PI * 2); ctx.fill();
+        }
+      });
+      ctx.font = '11px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#d29922'; ctx.fillText('● 呼吸暂停', pad.l, H - 7);
+      return;
+    }
+
+    // 数据绘制
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    let started = false;
+    history.forEach(p => {
+      const v = p[dataKey];
+      if (v == null) return;
+      const x = X(p.t), y = Y(Math.max(yMin, Math.min(yMax, v)));
+      if (type === 'persons') {
+        ctx.fillRect(x - 1, y - 1, 2, 2);
+        return;
+      }
+      if (!started) { ctx.moveTo(x, y); started = true; }
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  }
+
+  function drawChart(history) {
+    drawSingleChart('hrChart', history, 'hr');
+    drawSingleChart('brChart', history, 'br');
+    drawSingleChart('personsChart', history, 'persons');
+    drawSingleChart('eventsChart', history, 'events');
+  }
+
+  function buildEventLog(history) {
+    const log = $('eventLog');
+    if (!log) return;
+    const events = [];
+    history.forEach(p => {
+      if (p.a) events.push({ t: p.t, msg: '⚠ 呼吸暂停' });
+    });
+    if (events.length === 0) {
+      log.innerHTML = '<div style="color:var(--muted)">整晚无异常事件</div>';
+      return;
+    }
+    log.innerHTML = events.map(e =>
+      '<div class="event-row"><span class="event-time">' + fmtTime(e.t) + '</span><span class="event-msg">' + e.msg + '</span></div>'
+    ).join('');
+  }
+
+  function openHistory() {
+    const history = getHistory();
+    const overlay = $('historyOverlay');
+    if (!overlay) return;
+    overlay.classList.add('show');
+
+    // 汇总统计
+    const hrs = history.filter(p => p.h != null).map(p => p.h);
+    const brs = history.filter(p => p.b != null).map(p => p.b);
+    const durMs = history.length > 0 ? history[history.length - 1].t - history[0].t : 0;
+    const apneas = history.filter(p => p.a).length;
+    const maxPersons = history.reduce((m, p) => Math.max(m, p.n || 0), 0);
+
+    $('histDuration').textContent = durMs > 0 ? (durMs / 3600000).toFixed(1) + ' 小时' : '--';
+    $('histAvgHr').textContent = hrs.length > 0 ? (hrs.reduce((a, b) => a + b, 0) / hrs.length).toFixed(1) + ' BPM' : '--';
+    $('histAvgBr').textContent = brs.length > 0 ? (brs.reduce((a, b) => a + b, 0) / brs.length).toFixed(1) + ' BPM' : '--';
+    $('histMaxPersons').textContent = maxPersons + ' 人';
+    $('histApnea').textContent = apneas;
+
+    drawChart(history);
+    buildEventLog(history);
+  }
+
+  const historyBtn = $('historyBtn');
+  const historyClose = $('historyClose');
+  if (historyBtn) {
+    historyBtn.addEventListener('click', () => {
+      // 请求通知权限（可选）
+      if ('Notification' in window && Notification.permission === 'default') {
+        Notification.requestPermission().catch(() => {});
+      }
+      openHistory();
+    });
+  }
+  if (historyClose) {
+    historyClose.addEventListener('click', () => {
+      $('historyOverlay').classList.remove('show');
+    });
+  }
+  const historyClear = $('historyClear');
+  if (historyClear) {
+    historyClear.addEventListener('click', () => {
+      if (!confirm('确定清除整晚的历史数据吗？此操作不可恢复。')) return;
+      try { localStorage.removeItem(HISTORY_KEY); } catch (e) { /* ignore */ }
+      historyBuffer = [];
+      lastRecordTime = 0;
+      openHistory();
+    });
+  }
+
+  // ---- 导出 CSV ----
+  function exportHistory() {
+    const history = getHistory();
+    if (history.length === 0) {
+      alert('暂无历史数据可导出');
+      return;
+    }
+    const motionNames = ['无人', '静止', '移动', '活动'];
+    const rows = [['时间', '心率(BPM)', '呼吸率(BPM)', '人数', '运动状态', '呼吸暂停']];
+    history.forEach(p => {
+      const dt = new Date(p.t);
+      const ts = dt.getFullYear() + '-' +
+        String(dt.getMonth() + 1).padStart(2, '0') + '-' +
+        String(dt.getDate()).padStart(2, '0') + ' ' +
+        fmtTime(p.t) + ':' + String(dt.getSeconds()).padStart(2, '0');
+      rows.push([
+        ts,
+        p.h != null ? p.h.toFixed(1) : '',
+        p.b != null ? p.b.toFixed(1) : '',
+        p.n != null ? String(p.n) : '',
+        motionNames[p.m] != null ? motionNames[p.m] : '未知',
+        p.a ? '是' : '否',
+      ]);
+    });
+    const csv = rows.map(r => r.map(v => {
+      const s = String(v);
+      return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    }).join(',')).join('\n');
+    const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const now = new Date();
+    a.download = 'ruview-历史-' + now.getFullYear() + String(now.getMonth() + 1).padStart(2, '0') + String(now.getDate()).padStart(2, '0') + '.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  const historyExport = $('historyExport');
+  if (historyExport) {
+    historyExport.addEventListener('click', exportHistory);
+  }
+  $('historyOverlay').addEventListener('click', (e) => {
+    if (e.target === $('historyOverlay')) $('historyOverlay').classList.remove('show');
+  });
+
+  // ---- 服务器设置 ----
+  const settingsBtn = $('settingsBtn');
+  const settingsOverlay = $('settingsOverlay');
+  const settingsClose = $('settingsClose');
+  const settingsSave = $('settingsSave');
+  const serverInput = $('serverInput');
+
+  if (settingsBtn && settingsOverlay) {
+    settingsBtn.addEventListener('click', () => {
+      // 回显当前配置
+      try { serverInput.value = localStorage.getItem('ruview-server') || ''; } catch (e) {}
+      settingsOverlay.classList.add('show');
+    });
+  }
+  if (settingsClose && settingsOverlay) {
+    settingsClose.addEventListener('click', () => settingsOverlay.classList.remove('show'));
+  }
+  if (settingsSave) {
+    settingsSave.addEventListener('click', () => {
+      const val = (serverInput.value || '').trim();
+      try {
+        if (val) localStorage.setItem('ruview-server', val);
+        else localStorage.removeItem('ruview-server');
+      } catch (e) { /* ignore */ }
+      settingsOverlay.classList.remove('show');
+      location.reload();
+    });
+  }
+  if (settingsOverlay) {
+    settingsOverlay.addEventListener('click', (e) => {
+      if (e.target === settingsOverlay) settingsOverlay.classList.remove('show');
+    });
+  }
+})();
+</script>
+
+</body>
+</html>
